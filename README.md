@@ -2,6 +2,22 @@
 
 An open-source, offline-first, Android-native Integrated Development Environment (IDE) built with Kotlin and Jetpack Compose for the Mono Ecosystem, inspired by Visual Studio Code.
 
+## Showcase
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/monocodes-ide-showcase.png" alt="MonoCodes Android IDE Showcase" width="260" />
+    </td>
+    <td align="center">
+      <img src="docs/assets/monocodes-languages.png" alt="MonoCodes 17 Code Language Support" width="260" />
+    </td>
+    <td align="center">
+      <img src="docs/assets/monocodes-philosophy.png" alt="MonoCodes Open Source Free No Ads" width="260" />
+    </td>
+  </tr>
+</table>
+
 ## Philosophy
 - 100% Free & Open Source under **Apache License 2.0**
 - Zero ads, zero subscriptions, zero paywalls, zero mandatory accounts, zero telemetry
