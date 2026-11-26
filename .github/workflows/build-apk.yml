@@ -1,0 +1,237 @@
+name: Build and Release Public APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build APK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Temurin Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify Java environment
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+          if ! command -v java >/dev/null 2>&1; then
+            echo "::error::Java executable could not be detected on PATH."
+            exit 1
+          fi
+          JAVA_VERSION_OUTPUT=$(java -version 2>&1)
+          echo "$JAVA_VERSION_OUTPUT"
+          RAW_VER=$(echo "$JAVA_VERSION_OUTPUT" | head -n 1 | sed -n 's/.*version "\([^"]*\)".*/\1/p')
+          if [ -z "$RAW_VER" ]; then
+            echo "::error::Unable to parse active Java version from java -version output."
+            exit 1
+          fi
+          MAJOR_VER=$(echo "$RAW_VER" | cut -d'.' -f1)
+          if [ "$MAJOR_VER" = "1" ]; then
+            MAJOR_VER=$(echo "$RAW_VER" | cut -d'.' -f2)
+          fi
+          if ! [[ "$MAJOR_VER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Detected Java major version '$MAJOR_VER' is not numeric."
+            exit 1
+          fi
+          echo "Detected Java major version: $MAJOR_VER"
+          if [ "$MAJOR_VER" -lt 17 ]; then
+            echo "::error::Java 17 or newer is required, but detected Java $MAJOR_VER."
+            exit 1
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Create temporary debug keystore
+        run: |
+          set -euo pipefail
+          if [ ! -f "./debug.keystore" ]; then
+            KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
+            if [ ! -x "$KEYTOOL_BIN" ]; then
+              KEYTOOL_BIN="$(command -v keytool || true)"
+            fi
+            if [ -z "$KEYTOOL_BIN" ]; then
+              echo "::error::keytool could not be located in configured Java installation."
+              exit 1
+            fi
+            "$KEYTOOL_BIN" -genkeypair -noprompt \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+          else
+            echo "Using existing ./debug.keystore"
+          fi
+          if [ ! -f "./debug.keystore" ]; then
+            echo "::error::Failed to verify ./debug.keystore after generation."
+            exit 1
+          fi
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Extract App Metadata and Rename APK
+        id: app_meta
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          app_name = ""
+          strings_path = Path("app/src/main/res/values/strings.xml")
+          if strings_path.exists():
+              strings_txt = strings_path.read_text(encoding="utf-8", errors="ignore")
+              m = re.search(r'<string\s+name=["\']app_name["\']\s*>([^<]+)</string>', strings_txt)
+              if m:
+                  app_name = m.group(1).strip()
+
+          if not app_name:
+              settings_path = Path("settings.gradle.kts")
+              if settings_path.exists():
+                  settings_txt = settings_path.read_text(encoding="utf-8", errors="ignore")
+                  m = re.search(r'rootProject\.name\s*=\s*["\']([^"\']+)["\']', settings_txt)
+                  if m:
+                      app_name = m.group(1).strip()
+
+          if not app_name:
+              app_name = "MonoApp"
+
+          safe_name = re.sub(r'\s+', '', app_name)
+          safe_name = re.sub(r'[^A-Za-z0-9._-]', '', safe_name) or "MonoApp"
+
+          app_version = ""
+          build_gradle = Path("app/build.gradle.kts")
+          if build_gradle.exists():
+              gradle_txt = build_gradle.read_text(encoding="utf-8", errors="ignore")
+              m = re.search(r'versionName\s*=\s*["\']([^"\']+)["\']', gradle_txt)
+              if m:
+                  app_version = m.group(1).strip()
+
+          if not app_version:
+              toml_path = Path("gradle/libs.versions.toml")
+              if toml_path.exists():
+                  toml_txt = toml_path.read_text(encoding="utf-8", errors="ignore")
+                  m = re.search(r'^(?:appVersion|versionName)\s*=\s*["\']([^"\']+)["\']', toml_txt, re.MULTILINE)
+                  if m:
+                      app_version = m.group(1).strip()
+
+          if not app_version:
+              app_version = "1.0"
+
+          safe_version = re.sub(r'[^A-Za-z0-9._-]', '', app_version) or "1.0"
+          apk_file_name = f"{safe_name}-v{safe_version}.apk"
+
+          src_apk = Path("app/build/outputs/apk/debug/app-debug.apk")
+          if not src_apk.exists():
+              candidates = list(Path("app/build/outputs/apk/debug").glob("*.apk"))
+              if not candidates:
+                  raise SystemExit("No debug APK found under app/build/outputs/apk/debug/")
+              src_apk = candidates[0]
+
+          dest_apk = Path("app/build/outputs/apk/debug") / apk_file_name
+          if src_apk.resolve() != dest_apk.resolve():
+              shutil.copy2(src_apk, dest_apk)
+
+          if not dest_apk.exists():
+              raise SystemExit(f"Expected renamed APK not found at {dest_apk}")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"APP_NAME={safe_name}\n")
+              env_f.write(f"APP_VERSION={safe_version}\n")
+              env_f.write(f"APK_FILE_NAME={apk_file_name}\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_f:
+              out_f.write(f"APP_NAME={safe_name}\n")
+              out_f.write(f"APP_VERSION={safe_version}\n")
+              out_f.write(f"APK_FILE_NAME={apk_file_name}\n")
+
+          print(f"Extracted APP_NAME={safe_name}, APP_VERSION={safe_version}, APK_FILE_NAME={apk_file_name}")
+          PYEOF
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-v${{ env.APP_VERSION }}
+          path: app/build/outputs/apk/debug/${{ env.APK_FILE_NAME }}
+          if-no-files-found: error
+
+      - name: Prepare APK release asset and changelog
+        id: prepare_release
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="${RUNNER_TEMP}/release_assets"
+          mkdir -p "$RELEASE_DIR"
+          cp "app/build/outputs/apk/debug/${APP_NAME}-v${APP_VERSION}.apk" "${RELEASE_DIR}/${APK_FILE_NAME}"
+          ASSET_PATH="${RELEASE_DIR}/${APK_FILE_NAME}"
+
+          if [ ! -f "$ASSET_PATH" ]; then
+            echo "::error::Prepared release asset not found at $ASSET_PATH"
+            exit 1
+          fi
+
+          COMMIT_LOG=$(git log -n 10 --no-merges --pretty=format:"- %s (%h)" || true)
+          if [ -z "$COMMIT_LOG" ]; then
+            COMMIT_LOG="- $(git log -1 --pretty=format:'%s (%h)' || echo 'Initial open-source public release')"
+          fi
+
+          DELIM="EOF_CHANGELOG_${GITHUB_RUN_ID}_$(date +%s)"
+          {
+            echo "asset_path=${ASSET_PATH}"
+            echo "changelog<<${DELIM}"
+            echo "${COMMIT_LOG}"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish APK to Public GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGELOG_CONTENT: ${{ steps.prepare_release.outputs.changelog }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/release_notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## 📢 What's New
+          ${CHANGELOG_CONTENT}
+
+          ---
+
+          ## 🌐 Open Source Build
+          Built publicly by GitHub Actions — 100% free and open source.
+
+          - **App Name:** ${APP_NAME}
+          - **Version:** v${APP_VERSION}
+          - **APK Asset:** \`${APK_FILE_NAME}\`
+          - **GitHub Actions Run:** #${GITHUB_RUN_NUMBER}
+          - **Target Commit SHA:** \`${GITHUB_SHA}\`
+          EOF
+
+          gh release create "v${APP_VERSION}-build-${GITHUB_RUN_NUMBER}" \
+            "${{ steps.prepare_release.outputs.asset_path }}" \
+            --title "${APP_NAME} v${APP_VERSION} (Build #${GITHUB_RUN_NUMBER})" \
+            --notes-file "$NOTES_FILE" \
+            --latest

@@ -1,0 +1,6 @@
+{
+  "name": "MonoCodes",
+  "description": "Open-source, offline-first Android IDE with multi-language syntax highlighting, SAF & local project explorer, real Android shell terminal, JGit version control, and sandboxed extension ecosystem.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

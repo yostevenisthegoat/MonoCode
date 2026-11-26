@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">MonoCodes</string>
+    <string name="cd_explorer">Project Explorer</string>
+    <string name="cd_search">Project Search</string>
+    <string name="cd_git">Source Control</string>
+    <string name="cd_diagnostics">Diagnostics and Symbols</string>
+    <string name="cd_runtime">Runtime Inspector</string>
+    <string name="cd_extensions">Extension Marketplace</string>
+    <string name="cd_settings">Settings and Open Source Licenses</string>
+    <string name="cd_command_palette">Command Palette</string>
+    <string name="cd_terminal">Integrated Terminal</string>
+    <string name="cd_split_editor">Toggle Split Editor</string>
+    <string name="cd_close_tab">Close Tab</string>
+    <string name="cd_save_file">Save File</string>
+    <string name="cd_undo">Undo</string>
+    <string name="cd_redo">Redo</string>
+    <string name="cd_format">Format Code</string>
+    <string name="cd_find_replace">Find and Replace</string>
+    <string name="cd_new_file">New File</string>
+    <string name="cd_new_folder">New Folder</string>
+    <string name="cd_open_saf">Open External Directory</string>
+</resources>
